@@ -1,0 +1,11 @@
+# Python
+__pycache__/
+*.pyc
+backend/kline.db
+
+# Node / Next.js
+node_modules/
+.next/
+out/
+*.log
+.env*.local
