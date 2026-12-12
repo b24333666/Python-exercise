@@ -2,10 +2,11 @@
 
 import { useEffect, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
-import { analyze, getOhlc, getHits, getPatterns } from "@/lib/api";
+import { analyze, getOhlc, getHits, getPatterns, findSimilar } from "@/lib/api";
 
 // lightweight-charts 只能在瀏覽器端載入
 const CandleChart = dynamic(() => import("@/components/CandleChart"), { ssr: false });
+const CompareGrid = dynamic(() => import("@/components/CompareGrid"), { ssr: false });
 
 export default function Home() {
   const [symbol, setSymbol] = useState("AAPL");
@@ -18,6 +19,10 @@ export default function Home() {
   const [hits, setHits] = useState([]);
   const [patterns, setPatterns] = useState([]);
   const [filter, setFilter] = useState(""); // 型態 key 過濾
+
+  const [simLoading, setSimLoading] = useState(false);
+  const [similar, setSimilar] = useState(null); // {target, ranked, universe_size}
+  const [analyzedSymbol, setAnalyzedSymbol] = useState("");
 
   useEffect(() => {
     getPatterns().then(setPatterns).catch(() => {});
@@ -38,12 +43,30 @@ export default function Home() {
     try {
       const s = await analyze(sym, period);
       setSummary(s);
+      setAnalyzedSymbol(sym);
+      setSimilar(null);
       await loadSymbol(sym);
     } catch (err) {
       setError(err.message || "分析失敗");
       setSummary(null);
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function onFindSimilar() {
+    const sym = analyzedSymbol || symbol.trim();
+    if (!sym) return;
+    setSimLoading(true);
+    setError("");
+    try {
+      const r = await findSimilar(sym, { period, top: 3 });
+      setSimilar(r);
+    } catch (err) {
+      setError(err.message || "相似度查詢失敗");
+      setSimilar(null);
+    } finally {
+      setSimLoading(false);
     }
   }
 
@@ -132,6 +155,56 @@ export default function Home() {
           </div>
         </section>
       </div>
+
+      {analyzedSymbol && (
+        <section className="panel similar-panel">
+          <div className="sim-head">
+            <h2>相似股票比較</h2>
+            <button type="button" onClick={onFindSimilar} disabled={simLoading}>
+              {simLoading ? "搜尋中…" : "找相似股(量/MA/EMA/K線綜合)"}
+            </button>
+          </div>
+          <p className="hint">
+            以收盤價、交易量、MA、EMA 四項各自正規化後的相關度加權平均排序,
+            從候選股池找出最相似的前 3 名。
+          </p>
+
+          {similar && (
+            <>
+              <div className="sim-meta">
+                目標 <strong>{similar.target}</strong>｜候選股池 {similar.universe_size} 檔
+                {similar.downloaded_failed?.length
+                  ? `｜${similar.downloaded_failed.length} 檔下載失敗`
+                  : ""}
+              </div>
+              {similar.ranked?.length ? (
+                <>
+                  <div className="rank-list">
+                    {similar.ranked.map((r, i) => (
+                      <div className="rank-row" key={r.symbol}>
+                        <span className="rank-no">#{i + 1}</span>
+                        <span className="rank-sym">{r.symbol}</span>
+                        <span className="rank-score">{r.percent}%</span>
+                        <span className="rank-bd">
+                          價 {r.breakdown.price} · 量 {r.breakdown.volume} · MA{" "}
+                          {r.breakdown.ma} · EMA {r.breakdown.ema}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                  <p className="hint">
+                    下方 4 張線圖:目標股 + 前 3 名相似股,每張可各自切換
+                    <b> 日 / 週 / 月 </b>時間單位比較。
+                  </p>
+                  <CompareGrid target={similar.target} ranked={similar.ranked} />
+                </>
+              ) : (
+                <div className="empty">找不到足夠相似的股票(候選股池資料不足)。</div>
+              )}
+            </>
+          )}
+        </section>
+      )}
     </div>
   );
 }

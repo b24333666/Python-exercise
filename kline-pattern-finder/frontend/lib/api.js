@@ -40,3 +40,18 @@ export async function getSymbols() {
   const res = await fetch(`${API_BASE}/api/symbols`);
   return jsonOrThrow(res);
 }
+
+export async function findSimilar(symbol, { period = "6mo", top = 3, downloadUniverse = true } = {}) {
+  const res = await fetch(`${API_BASE}/api/similar`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ symbol, period, top, download_universe: downloadUniverse }),
+  });
+  return jsonOrThrow(res);
+}
+
+export async function getSeries(symbol, { unit = "1d", ma = 20, ema = 20 } = {}) {
+  const params = new URLSearchParams({ symbol, unit, ma: String(ma), ema: String(ema) });
+  const res = await fetch(`${API_BASE}/api/series?${params.toString()}`);
+  return jsonOrThrow(res);
+}

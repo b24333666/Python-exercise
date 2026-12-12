@@ -23,6 +23,7 @@ export default function CandleChart({ ohlc, hits }) {
       },
       rightPriceScale: { borderColor: "#2b3448" },
       timeScale: { borderColor: "#2b3448" },
+      localization: { locale: "en-US" }, // 避免依賴環境 locale(某些環境回傳無效標籤)
       autoSize: true,
     });
     const series = chart.addCandlestickSeries({

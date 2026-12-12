@@ -20,6 +20,7 @@ from flask_cors import CORS
 
 import db
 import data
+import indicators as ind
 import patterns as pat
 
 app = Flask(__name__)
@@ -74,6 +75,56 @@ def get_hits():
 @app.get("/api/symbols")
 def get_symbols():
     return jsonify(db.list_symbols())
+
+
+@app.post("/api/similar")
+def similar():
+    """找出與目標股票四項(收盤/量/MA/EMA)綜合最相似的前 N 檔。"""
+    body = request.get_json(silent=True) or {}
+    symbol = (body.get("symbol") or "").strip()
+    if not symbol:
+        return jsonify({"error": "缺少 symbol"}), 400
+    period = body.get("period", "6mo")
+    top = int(body.get("top", 3))
+    limit = int(body.get("limit", 60))
+    weights = body.get("weights")  # {price,volume,ma,ema} 選填
+    download = bool(body.get("download_universe", True))
+    try:
+        result = data.find_similar(symbol, period=period, top=top,
+                                   weights=weights, limit=limit,
+                                   download_universe=download)
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 404
+    except Exception as e:
+        return jsonify({"error": f"相似度查詢失敗:{e}"}), 502
+    return jsonify(result)
+
+
+@app.get("/api/series")
+def series():
+    """線圖用序列:close / MA / EMA / volume,可選時間單位與均線視窗。
+
+    query: symbol, unit(1d|1wk|1mo), ma, ema
+    """
+    symbol = (request.args.get("symbol") or "").strip()
+    if not symbol:
+        return jsonify({"error": "缺少 symbol"}), 400
+    unit = request.args.get("unit", "1d")
+    if unit not in ind.UNIT_RULE:
+        return jsonify({"error": f"不支援的時間單位:{unit}"}), 400
+    ma_window = int(request.args.get("ma", 20))
+    ema_window = int(request.args.get("ema", 20))
+    rows = db.load_ohlc(symbol)
+    if not rows:
+        return jsonify({"error": f"查無資料:{symbol}(請先分析)"}), 404
+    return jsonify({
+        "symbol": symbol,
+        "unit": unit,
+        "ma_window": ma_window,
+        "ema_window": ema_window,
+        "series": ind.build_series(rows, unit=unit,
+                                   ma_window=ma_window, ema_window=ema_window),
+    })
 
 
 if __name__ == "__main__":

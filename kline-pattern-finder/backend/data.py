@@ -7,6 +7,8 @@ import yfinance as yf
 
 import db
 import patterns as pat
+import similarity as sim
+import universe as uni
 
 
 def fetch_ohlc(symbol, period="6mo", interval="1d"):
@@ -66,4 +68,68 @@ def analyze_and_store(symbol, period="6mo", interval="1d"):
         "pattern_hits": len(pattern_rows),
         "start": df["Date"].iloc[0],
         "end": df["Date"].iloc[-1],
+    }
+
+
+def _store_ohlc_df(symbol, df):
+    """把 fetch_ohlc 的 DataFrame 寫入 ohlc 表(不含型態)。"""
+    rows = [
+        {"date": r.Date, "open": float(r.Open), "high": float(r.High),
+         "low": float(r.Low), "close": float(r.Close),
+         "volume": int(r.Volume) if pd.notna(r.Volume) else 0}
+        for r in df.itertuples(index=False)
+    ]
+    db.save_ohlc(symbol, rows)
+    return rows
+
+
+def ensure_universe_data(period="6mo", limit=60, force=False):
+    """下載候選股池的日 K 並存進 SQLite(已存在且未 force 就略過)。
+
+    回傳 (成功清單, 失敗清單)。
+    """
+    db.init_db()
+    symbols = uni.load_universe(limit=limit)
+    have = set(db.list_symbols())
+    ok, failed = [], []
+    for sym in symbols:
+        if sym in have and not force:
+            ok.append(sym)
+            continue
+        try:
+            df = fetch_ohlc(sym, period=period)
+            _store_ohlc_df(sym, df)
+            ok.append(sym)
+        except Exception:
+            failed.append(sym)
+    return ok, failed
+
+
+def find_similar(symbol, period="6mo", top=3, weights=None,
+                 limit=60, download_universe=True):
+    """找出與 `symbol` 最相似的股票。
+
+    1. 確保目標股票資料存在(必要時下載)。
+    2. 確保候選股池資料存在(download_universe=True 時會嘗試下載)。
+    3. 用 similarity.rank_similar 排序。
+
+    回傳 dict:{target, ranked:[...], universe_size, downloaded_failed}
+    """
+    db.init_db()
+    if not db.load_ohlc(symbol):
+        analyze_and_store(symbol, period=period)
+
+    failed = []
+    if download_universe:
+        _, failed = ensure_universe_data(period=period, limit=limit)
+
+    target_rows = db.load_ohlc(symbol)
+    candidates = {s: db.load_ohlc(s) for s in db.list_symbols() if s != symbol}
+    ranked = sim.rank_similar(symbol, target_rows, candidates, top=top,
+                              weights=weights)
+    return {
+        "target": symbol,
+        "ranked": ranked,
+        "universe_size": len(candidates),
+        "downloaded_failed": failed,
     }
