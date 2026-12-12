@@ -1,21 +1,25 @@
 # K線型態查詢系統
 
-輸入股票代號 → 用 **yfinance** 抓取日 K 線 → 自動辨識 **蠟燭圖型態** → 存入
-**SQLite** → 由 **Flask** 提供 REST API → **Next.js** 前端以互動式 K 線圖呈現並標記型態。
+輸入股票代號 → 用 **yfinance** 抓取日 K 線 → 自動辨識 **蠟燭圖型態**、並從候選股池
+找出 **量/MA/EMA/K線綜合最相似** 的股票 → 存入 **SQLite** → 由 **Flask** 提供 REST API
+→ **Next.js** 前端以互動式 K 線圖呈現、標記型態,並用 4 張可切換時間單位的線圖比較相似股。
 
 ```
 kline-pattern-finder/
-├── backend/            Flask API + yfinance + SQLite + 型態辨識引擎
+├── backend/            Flask API + yfinance + SQLite + 型態辨識 / 相似度引擎
 │   ├── app.py          Flask 進入點與 REST 端點
 │   ├── patterns.py     蠟燭圖型態辨識(29 種型態)
-│   ├── data.py         yfinance 下載 → 偵測 → 寫入 SQLite
+│   ├── indicators.py   MA / EMA 計算與日→週→月重取樣
+│   ├── similarity.py   四維度(收盤/量/MA/EMA)相似度排序
+│   ├── universe.py     候選股池(Yahoo screener + 靜態後備清單)
+│   ├── data.py         yfinance 下載 → 偵測 → 寫入 SQLite,及相似度彙整
 │   ├── db.py           SQLite schema 與存取
-│   ├── seed_demo.py    離線示範資料(無網路時可用)
+│   ├── seed_demo.py    離線示範資料(可種入整個合成股池)
 │   ├── requirements.txt
 │   └── kline.db        (執行後自動產生)
 └── frontend/           Next.js (App Router) 前端
     ├── app/            page.js / layout.js / globals.css
-    ├── components/     CandleChart.js (lightweight-charts)
+    ├── components/     CandleChart.js / LineChart.js / CompareGrid.js
     └── lib/api.js      呼叫後端 API
 ```
 
@@ -36,7 +40,8 @@ python app.py
 
 ```bash
 cd backend
-python seed_demo.py DEMO      # 產生代號 DEMO 的合成 K 線與型態
+python seed_demo.py DEMO         # 僅產生代號 DEMO 的合成 K 線與型態
+python seed_demo.py --universe   # 產生 DEMO + 一組合成候選股(可離線試相似度/四圖)
 ```
 
 ### 2. 前端 (Next.js,預設 http://127.0.0.1:3000)
@@ -63,8 +68,23 @@ npm run dev
 | GET  | `/api/ohlc?symbol=AAPL` | 取回已存的 K 線 |
 | GET  | `/api/hits?symbol=&pattern=` | 查詢命中的型態(可依股票 / 型態過濾) |
 | GET  | `/api/symbols` | 已分析過的股票清單 |
+| POST | `/api/similar` | body `{symbol, period, top, download_universe}` → 回傳最相似的前 N 檔 |
+| GET  | `/api/series?symbol=&unit=1d\|1wk\|1mo&ma=&ema=` | 線圖序列(close/MA/EMA/volume),可選時間單位 |
 
 `period` 可用 `1mo/3mo/6mo/1y/2y…`,`interval` 預設 `1d`(yfinance 格式)。
+
+## 相似股票比較
+
+按「找相似股」會把目標股票與候選股池的每一檔,在 **收盤價、交易量、MA、EMA**
+四個維度上各自算 Pearson 相關係數(相關係數對縮放/位移不敏感,等同先正規化再比對,
+故不同價位的股票也能公平比較),再加權平均(預設 價 0.4、量/MA/EMA 各 0.2)成總分排序。
+
+結果呈現為排名清單 + **4 張線圖**:目標股 + 前 3 名相似股,每張圖可**各自切換
+日 / 週 / 月**時間單位(以重取樣日資料達成,切換不需重新下載)。
+
+候選股池由 `universe.py` 提供:優先打 Yahoo predefined screener(most_actives…)取得
+清單,失敗時退回內建靜態清單;可用環境變數 `KLINE_UNIVERSE`(逗號分隔代號)覆蓋。
+> Yahoo 並沒有「一次列出全部股票」的公開端點,故以 screener 熱門股清單近似「全市場」。
 
 ## 支援的型態(29 種)
 

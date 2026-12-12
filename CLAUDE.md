@@ -83,20 +83,27 @@ follow its `README.md`.
 
 - **Backend** (`backend/`): Flask REST API. `patterns.py` is a dependency-free
   candlestick-pattern engine (29 patterns, single/two/three-candle) operating on
-  a pandas OHLC DataFrame; `data.py` pulls quotes via **yfinance**; `db.py`
-  persists OHLC + detected patterns to **SQLite** (`kline.db`); `app.py` exposes
-  the endpoints. `seed_demo.py` generates deterministic synthetic data for
-  offline demos.
+  a pandas OHLC DataFrame; `indicators.py` computes MA/EMA and resamples daily
+  bars to weekly/monthly; `similarity.py` ranks a candidate universe against a
+  target by Pearson correlation across close/volume/MA/EMA; `universe.py` builds
+  the candidate list (Yahoo screener + static fallback); `data.py` pulls quotes
+  via **yfinance** and orchestrates analyze/find-similar; `db.py` persists OHLC +
+  detected patterns to **SQLite** (`kline.db`); `app.py` exposes the endpoints
+  (`/api/analyze`, `/api/ohlc`, `/api/hits`, `/api/patterns`, `/api/symbols`,
+  `/api/similar`, `/api/series`). `seed_demo.py` generates deterministic
+  synthetic data (`--universe` seeds a whole offline comparison pool).
 - **Frontend** (`frontend/`): **Next.js** (App Router, JavaScript) using
-  `lightweight-charts` to render candlesticks with pattern markers.
+  `lightweight-charts`. `CandleChart.js` renders candlesticks with pattern
+  markers; `LineChart.js` renders a close/MA/EMA line with its own day/week/month
+  toggle; `CompareGrid.js` lays out 4 charts (target + top-3 similar).
 
 ### Running / building it
 
 ```bash
 # backend — run FROM backend/ (see path-shadowing note below)
 cd kline-pattern-finder/backend && pip install -r requirements.txt && python app.py
-# offline demo data when Yahoo is unreachable:
-cd kline-pattern-finder/backend && python seed_demo.py DEMO
+# offline demo data when Yahoo is unreachable (--universe for similarity/compare):
+cd kline-pattern-finder/backend && python seed_demo.py --universe
 # frontend
 cd kline-pattern-finder/frontend && npm install && npm run dev
 ```
@@ -112,9 +119,14 @@ cd kline-pattern-finder/frontend && npm install && npm run dev
   `seed_demo.py` to demo offline. Do not try to route around a policy denial.
 - **Next.js version:** pinned to a patched `15.x` (the `14.x` line carries a
   security advisory). Keep it on a patched release when upgrading.
+- **Chart locale:** both chart components pass `localization: { locale: "en-US" }`
+  to `createChart`. Some containers report an invalid locale tag (e.g.
+  `en-US@posix`) that makes lightweight-charts throw while formatting axes and
+  render blank charts — keep the explicit locale.
 - The pattern engine uses **relative** geometry (body/shadow vs. range ratios),
   not fixed point thresholds — preserve that approach when adding patterns, and
-  register new patterns in both `DETECTORS` and `PATTERN_META`.
+  register new patterns in both `DETECTORS` and `PATTERN_META`. The similarity
+  engine scores on **correlation** (scale-invariant) across close/volume/MA/EMA.
 
 ## Conventions observed in the codebase
 
